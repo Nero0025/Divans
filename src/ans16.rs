@@ -131,7 +131,7 @@ impl ANSDecoder {
         self.buffer_a_bytes_required = self.buffer_b_bytes_required;
         // if we've run out of symbols to decode, we don't care what buffer_a's value is, we just clear state and start fresh
         self.buffer_a_bytes_required |= ((u64::from(self.sym_count) == u64::from(NUM_SYMBOLS_BEFORE_FLUSH - 1)) as u8) << 3;
-        self.sym_count += 1;
+        self.sym_count = self.sym_count.wrapping_add(1);
         // if we ran out of data in our state, we setup buffer_b to require pull from our wordstream
         self.buffer_b_bytes_required = (x < NORMALIZATION_INTERVAL) as u8; // mark to need 4 bytes to continue
         self.state_a = self.state_b;
@@ -375,6 +375,8 @@ mod test {
     use alloc;
     use alloc::{
         Allocator,
+        SliceWrapperMut,
+        SliceWrapper,
     };
     const BITS: u8 = 8;
     fn init_src(src: &mut [u8]) -> u8 {
@@ -551,6 +553,88 @@ mod test {
       }
       fn free_cell(self: &mut HeapAllocator<T>, _data: Rebox<T>) {}
     }
+    #[cfg(feature="benchmark")]
+    extern crate test;
+    #[cfg(feature="benchmark")]
+    use self::test::Bencher;
+    #[cfg(feature="benchmark")]
+    #[bench]
+    fn entropy_single_trait_bench(b: &mut Bencher) {
+        const SZ: usize = 1024*1024;
+        let mut m8 = HeapAllocator::<u8>{default_value: 0u8};
+        let mut src = m8.alloc_cell(SZ);
+        let mut dst = m8.alloc_cell(SZ);
+        let mut n: usize = 0;
+        let mut end = m8.alloc_cell(SZ);
+        let prob = init_src(src.slice_mut());
+        let prob0: u8 = ((1u64<<BITS) - (prob as u64)) as u8;
+        let mut start = m8.alloc_cell(SZ);
+        start.slice_mut().clone_from_slice(src.slice());
+        let mut compressed_size = 0;
+        let mut optimal = 1.0f64;
+        let mut actual = 1.0f64;
+        b.iter(|| {
+            let mut d = ANSDecoder::new(&mut m8);
+            let mut e = ANSEncoder::new(&mut m8);
+            encode(&mut e, prob0, src.slice(), dst.slice_mut(), &mut n, false);
+            compressed_size = n;
+            let nbits = n * 8;
+            let z = SZ as f64 * 8.0;
+            let p1 = prob as f64 / 256.0;
+            let p0 = 1.0 - p1;
+            optimal = -1.0 * p1.log2() * (p1 * z) + (-1.0) * p0.log2() * (p0 * z);
+            actual = nbits as f64;
+            //assert!(actual >= optimal);
+            n = 0;
+            decode::<HeapAllocator<u8>>(&mut d, prob0, dst.slice(), &mut n, end.slice_mut(), false);
+        });
+        perror!("encoded size: {}", compressed_size);
+        perror!("effeciency: {}", actual / optimal);
+        let mut t = 0;
+        for (e,s) in end.slice().iter().zip(start.slice().iter()) {
+            assert!(e == s, "byte {} mismatch {:b} != {:b} ", t, e, s);
+            t = t + 1;
+        }
+        assert!(t == SZ);
+        perror!("done!");
+    }
+    #[cfg(feature="benchmark")]
+    #[bench]
+    fn entropy16_decode_bench(b: &mut Bencher) {
+        const SZ: usize = 1024*1024;
+        let mut m8 = HeapAllocator::<u8>{default_value: 0u8};
+        let mut src = m8.alloc_cell(SZ);
+        let mut dst = m8.alloc_cell(SZ);
+        let mut n: usize = 0;
+        let mut end = m8.alloc_cell(SZ);
+        let prob = init_src(src.slice_mut());
+        let prob0: u8 = ((1u64<<BITS) - (prob as u64)) as u8;
+        let mut start = m8.alloc_cell(SZ);
+        start.slice_mut().clone_from_slice(src.slice());
+        let mut e = ANSEncoder::new(&mut m8);
+        encode(&mut e, prob0, src.slice(), dst.slice_mut(), &mut n, false);
+        perror!("encoded size: {}", n);
+        let nbits = n * 8;
+        let z = SZ as f64 * 8.0;
+        let p1 = prob as f64 / 256.0;
+        let p0 = 1.0 - p1;
+        let optimal = -1.0 * p1.log2() * (p1 * z) + (-1.0) * p0.log2() * (p0 * z);
+        let actual = nbits as f64;
+        perror!("effeciency: {}", actual / optimal);
+        b.iter(|| {
+            let mut d = ANSDecoder::new(&mut m8);
+            //assert!(actual >= optimal);
+            n = 0;
+            decode::<HeapAllocator<u8>>(&mut d, prob0, dst.slice(), &mut n, end.slice_mut(), false);
+        });
+        let mut t = 0;
+        for (e,s) in end.slice().iter().zip(start.slice().iter()) {
+            assert!(e == s, "byte {} mismatch {:b} != {:b} ", t, e, s);
+            t = t + 1;
+        }
+        assert!(t == SZ);
+        perror!("done!");
+    }
 
 
     #[test]
@@ -588,6 +672,7 @@ mod test {
         assert!(t == SZ);
         perror!("done!");
     }
+
     #[test]
     fn entropy16_lite_trait_test() {
         const SZ: usize = 16;
