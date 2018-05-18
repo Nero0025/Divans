@@ -16,11 +16,11 @@ use ::alloc::{Allocator};
 
 pub struct HeaderParser<AllocU8:Allocator<u8>,
                         AllocCDF16:Allocator<interface::DefaultCDF16>> {
-    header:[u8;interface::HEADER_LENGTH],
-    read_offset: usize,
-    m8: Option<AllocU8>,
-    mcdf16: Option<AllocCDF16>,
-    skip_crc: bool,
+    pub header:[u8;interface::HEADER_LENGTH],
+    pub read_offset: usize,
+    pub m8: Option<AllocU8>,
+    pub mcdf16: Option<AllocCDF16>,
+    pub skip_crc: bool,
 }
 impl<AllocU8:Allocator<u8>,
      AllocCDF16:Allocator<interface::DefaultCDF16>>HeaderParser<AllocU8, AllocCDF16> {
